@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CardScan - Free Card Scanner</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10131d;color:white;font-family:Arial,sans-serif}
+header{padding:22px;background:#191f30}
+header h1{margin:0;color:#70e0ad}
+header p{color:#abb5c9;margin-bottom:0}
+main{max-width:650px;margin:auto;padding:18px}
+nav{display:flex;gap:8px;margin-bottom:18px}
+button,.tab{border:0;border-radius:9px;padding:12px;background:#28334a;color:white;cursor:pointer}
+.tab.active,button.primary{background:#20a876;color:white}
+.panel{background:#1b2232;padding:18px;border-radius:15px;margin-bottom:16px}
+input,select{width:100%;padding:13px;margin:7px 0 14px;background:#101725;color:white;border:1px solid #46516a;border-radius:8px}
+label{font-size:13px;color:#bdc8da}
+button{font-size:14px}
+.big{font-size:30px;color:#70e0ad;font-weight:bold}
+.card{padding:13px;border:1px solid #38445b;border-radius:10px;margin:10px 0}
+.card img{max-width:110px;border-radius:7px}
+.muted{color:#aab5c8;font-size:13px}
+.hidden{display:none}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center}
+</style>
+</head>
+<body>
+<header>
+<h1>CardScan</h1>
+<p>Your free trading card scanner and collection tracker</p>
+</header>
+<main>
+<div class="panel">
+<div class="muted">TOTAL COLLECTION VALUE (RAW)</div>
+<div class="big" id="total">$0.00</div>
+<div class="muted" id="count">0 cards saved</div>
+</div>
+
+<nav>
+<button class="tab active" onclick="show('scan',this)">📷 Scan</button>
+<button class="tab" onclick="show('collection',this)">📚 Collection</button>
+</nav>
+
+<section id="scan">
+<div class="panel">
+<h2>Scan a card</h2>
+<p class="muted">Take a picture or upload a card photo.</p>
+<input type="file" accept="image/*" capture="environment"
+id="photo" onchange="preview(this)">
+<img id="preview" style="display:none;width:140px;max-height:190px;object-fit:contain">
+<label>Card type</label>
+<select id="type">
+<option>Pokémon</option>
+<option>Sports</option>
+<option>Yu-Gi-Oh!</option>
+<option>Magic: The Gathering</option>
+<option>Other</option>
+</select>
+<label>Card name</label>
+<input id="name" placeholder="Example: Charizard ex">
+<button class="primary" onclick="lookup()">Search card prices</button>
+<div id="results"></div>
+</div>
+<div class="panel">
+<h3>Save card manually</h3>
+<label>Ungraded price ($)</label>
+<input id="raw" type="number" min="0" step=".01">
+<label>Graded price ($)</label>
+<input id="graded" type="number" min="0" step=".01">
+<label>Grading company / grade</label>
+<select id="grade">
+<option>PSA 10</option><option>PSA 9</option>
+<option>PSA 8</option><option>BGS 10</option>
+<option>BGS 9.5</option><option>CGC 10</option>
+<option>Ungraded</option>
+</select>
+<button class="primary" onclick="save()">Save to collection</button>
+</div>
+</section>
+
+<section id="collection" class="hidden">
+<div class="panel">
+<h2>My collection</h2>
+<div id="cards"></div>
+</div>
+</section>
+</main>
+
+<script>
+let collection=JSON.parse(localStorage.getItem("cardscan")||"[]");
+let selectedPhoto="";
+let selectedCard=null;
+
+function show(id,btn){
+document.getElementById("scan").classList.toggle("hidden",id!=="scan");
+document.getElementById("collection").classList.toggle("hidden",id!=="collection");
+document.querySelectorAll(".tab").forEach(x=>x.classList.remove("active"));
+btn.classList.add("active");
+render();
+}
+
+function preview(input){
+const file=input.files[0];
+if(!file)return;
+const reader=new FileReader();
+reader.onload=e=>{
+selectedPhoto=e.target.result;
+const img=document.getElementById("preview");
+img.src=selectedPhoto;
+img.style.display="block";
+};
+reader.readAsDataURL(file);
+}
+
+async function lookup(){
+const name=document.getElementById("name").value.trim();
+const type=document.getElementById("type").value;
+const out=document.getElementById("results");
+if(!name){alert("Enter a card name first.");return;}
+out.innerHTML="Searching card databases...";
+selectedCard=null;
+try{
+let results=[];
+if(type==="Pokémon"){
+const url="https://api.pokemontcg.io/v2/cards?q="+encodeURIComponent('name:"'+name+'"')+"&pageSize=8";
+const r=await fetch(url);
+if(!r.ok)throw Error("Price service unavailable");
+const data=await r.json();
+results=data.data.map(c=>({
+name:c.name+" - "+c.set.name+" ("+c.number+")",
+image:c.images.small,
+price:c.cardmarket?.prices?.averageSellPrice || c.tcgplayer?.prices?.normal?.market || 0
+}));
+}else if(type==="Magic: The Gathering"){
+const r=await fetch("https://api.scryfall.com/cards/search?q="+encodeURIComponent(name));
+if(!r.ok)throw Error("No matching cards found");
+const data=await r.json();
+results=data.data.slice(0,8).map(c=>({
+name:c.name+" - "+c.set_name,
+image:c.image_uris?.small || c.card_faces?.[0]?.image_uris?.small,
+price:c.prices.usd || 0
+}));
+}else{
+out.innerHTML="No automatic free price database is connected for this card type. Enter its price manually below.";
+return;
+}
+if(!results.length){out.innerHTML="No matching cards found.";return;}
+out.innerHTML="";
+results.forEach(c=>{
+const el=document.createElement("div");
+el.className="card";
+const img=c.image?`<img src="${c.image}" alt="Card">`:"";
+el.innerHTML=img+
+"<p>"+escapeHTML(c.name)+"</p>"+
+"<p>Estimated ungraded price: $"+Number(c.price||0).toFixed(2)+"</p>";
+const b=document.createElement("button");
+b.className="primary";
+b.textContent="Select this card";
+b.onclick=()=>{
+selectedCard=c;
+document.getElementById("name").value=c.name;
+document.getElementById("raw").value=c.price||"";
+};
+el.appendChild(b);
+out.appendChild(el);
+});
+}catch(e){out.textContent="Price search failed. You can still enter the card and price manually.";}
+}
+
+function escapeHTML(s){
+return String(s).replace(/[&<>"']/g,c=>({
+"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+})[c]);
+}
+
+function save(){
+const name=document.getElementById("name").value.trim();
+const raw=document.getElementById("raw").value;
+const graded=document.getElementById("graded").value;
+if(!name||raw===""){alert("Enter a card name and ungraded price.");return;}
+if(Number(raw)<0||Number(graded)<0){alert("Prices cannot be negative.");return;}
+collection.push({
+id:Date.now(),name,
+type:document.getElementById("type").value,
+raw:Number(raw),graded:Number(graded)||0,
+grade:document.getElementById("grade").value,
+photo:selectedPhoto
+});
+localStorage.setItem("cardscan",JSON.stringify(collection));
+document.getElementById("name").value="";
+document.getElementById("raw").value="";
+document.getElementById("graded").value="";
+document.getElementById("photo").value="";
+document.getElementById("preview").style.display="none";
+selectedPhoto="";
+render();
+alert("Card saved!");
+}
+
+function removeCard(id){
+collection=collection.filter(c=>c.id!==id);
+localStorage.setItem("cardscan",JSON.stringify(collection));
+render();
+}
+
+function render(){
+document.getElementById("total").textContent="$"+
+collection.reduce((s,c)=>s+c.raw,0).toFixed(2);
+document.getElementById("count").textContent=collection.length+" cards saved";
+const box=document.getElementById("cards");
+box.innerHTML="";
+if(!collection.length){box.textContent="No cards saved yet.";return;}
+collection.forEach(c=>{
+const el=document.createElement("div");
+el.className="card";
+const title=document.createElement("b");
+title.textContent=c.name;
+const details=document.createElement("p");
+details.textContent=c.type+" | Raw: $"+c.raw.toFixed(2)+
+" | "+c.grade+": $"+c.graded.toFixed(2);
+const del=document.createElement("button");
+del.textContent="Remove";
+del.onclick=()=>removeCard(c.id);
+if(c.photo){
+const img=document.createElement("img");
+img.src=c.photo;
+el.appendChild(img);
+}
+el.append(title,details,del);
+box.appendChild(el);
+});
+}
+render();
+</script>
+</body>
+</html>
+Copied
